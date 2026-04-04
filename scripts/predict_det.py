@@ -1,30 +1,22 @@
 from pathlib import Path
+
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
+import torch
 
-from train_det import BDDDetectionDataset
-
-
-ID_TO_CATEGORY = {
-    0: "bike",
-    1: "bus",
-    2: "car",
-    3: "motor",
-    4: "person",
-    5: "rider",
-    6: "traffic light",
-    7: "traffic sign",
-    8: "train",
-    9: "truck",
-}
+from app.config import DETECTION_ID_TO_CATEGORY, DETECTION_IMAGE_SIZE
+from scripts.train_det import BDDDetectionDataset
 
 SAVE_DIR = Path("det_predictions")
-SAVE_DIR.mkdir(exist_ok=True)
+SAVE_DIR.mkdir(parents=True, exist_ok=True)
 
-def save_detection_image(image, target, sample_id):
+NUM_SAMPLES = 10
+
+
+def save_detection_image(image: torch.Tensor, target: dict, sample_id: str) -> None:
     image_np = image.permute(1, 2, 0).cpu().numpy()
-    boxes = target["boxes"]
-    labels = target["labels"]
+    boxes = target["boxes"].detach().cpu()
+    labels = target["labels"].detach().cpu()
 
     fig, ax = plt.subplots(1, figsize=(12, 7))
     ax.imshow(image_np)
@@ -45,7 +37,9 @@ def save_detection_image(image, target, sample_id):
         )
         ax.add_patch(rect)
 
-        class_name = ID_TO_CATEGORY[int(label.item())]
+        class_id = int(label.item())
+        class_name = DETECTION_ID_TO_CATEGORY.get(class_id, f"class_{class_id}")
+
         ax.text(
             x1,
             y1,
@@ -56,13 +50,12 @@ def save_detection_image(image, target, sample_id):
 
     plt.tight_layout()
     plt.savefig(SAVE_DIR / f"{sample_id}.png", bbox_inches="tight")
-    plt.close()
+    plt.close(fig)
 
 
-def main():
-    dataset = BDDDetectionDataset(split="train", image_size=(360, 640))
-
-    num_samples = 5
+def main() -> None:
+    dataset = BDDDetectionDataset(split="train", image_size=DETECTION_IMAGE_SIZE)
+    num_samples = min(NUM_SAMPLES, len(dataset))
 
     for i in range(num_samples):
         image, target = dataset[i]

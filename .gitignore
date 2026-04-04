@@ -1,12 +1,37 @@
+# Python
 .venv/
-
 __pycache__/
+*.pyc
+*.pyo
+*.pyd
 
-checkpoints/
+# Model weights
+models/checkpoints/
 
+# Data
 data/
 
+# Generated outputs
 det_predictions/
-
 seg_predictions/
+det_model_predictions/
+det_eval_outputs/
+seg_eval_outputs/
 
+# Experiment tracking
+mlruns/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Coverage / logs
+.coverage
+htmlcov/
+*.log
+
+# Env / editor / OS
+.env
+.vscode/
+.DS_Store

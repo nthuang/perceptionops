@@ -3,17 +3,9 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Subset
-import torchvision
-from torchvision.models.detection import (
-    fasterrcnn_mobilenet_v3_large_320_fpn,
-    FasterRCNN_MobileNet_V3_Large_320_FPN_Weights,
-)
 
-from bdd_dataset import BDDMultiTaskDataset
-
-
-NUM_FOREGROUND_CLASSES = 10
-NUM_CLASSES = NUM_FOREGROUND_CLASSES + 1  # +1 for background
+from app.modeling import NUM_CLASSES, get_detection_model
+from scripts.bdd_dataset import BDDMultiTaskDataset
 
 
 class BDDDetectionDataset(BDDMultiTaskDataset):
@@ -49,12 +41,10 @@ class BDDDetectionDataset(BDDMultiTaskDataset):
 
         if boxes.numel() > 0:
             h, w = image.shape[1], image.shape[2]
-
             boxes[:, 0::2] = boxes[:, 0::2].clamp(0, w)
             boxes[:, 1::2] = boxes[:, 1::2].clamp(0, h)
 
             valid = (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
-
             boxes = boxes[valid]
             labels = labels[valid]
 
@@ -69,11 +59,10 @@ class BDDDetectionDataset(BDDMultiTaskDataset):
         detection_target = {
             "boxes": boxes.to(torch.float32),
             "labels": labels.to(torch.int64),
-            "image_id": torch.tensor([idx], dtype=torch.int64),
+            "image_id": image_id,
             "area": area.to(torch.float32),
             "iscrowd": torch.zeros((labels.shape[0],), dtype=torch.int64),
         }
-
         return image, detection_target
 
 
@@ -81,15 +70,11 @@ def collate_fn(batch):
     return tuple(zip(*batch))
 
 
-def get_model(num_classes=NUM_CLASSES):
-    model = fasterrcnn_mobilenet_v3_large_320_fpn(
-        weights=FasterRCNN_MobileNet_V3_Large_320_FPN_Weights.DEFAULT
-    )
-    in_features = model.roi_heads.box_predictor.cls_score.in_features
-    model.roi_heads.box_predictor = torchvision.models.detection.faster_rcnn.FastRCNNPredictor(
-        in_features, num_classes
-    )
-    return model
+def move_targets_to_device(targets, device):
+    return [
+        {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in t.items()}
+        for t in targets
+    ]
 
 
 def train_one_epoch(model, loader, optimizer, device):
@@ -98,10 +83,7 @@ def train_one_epoch(model, loader, optimizer, device):
 
     for images, targets in loader:
         images = [img.to(device) for img in images]
-        targets = [
-            {k: v.to(device) for k, v in t.items()}
-            for t in targets
-        ]
+        targets = move_targets_to_device(targets, device)
 
         loss_dict = model(images, targets)
         loss = sum(loss_dict.values())
@@ -122,10 +104,7 @@ def validate_one_epoch(model, loader, device):
 
     for images, targets in loader:
         images = [img.to(device) for img in images]
-        targets = [
-            {k: v.to(device) for k, v in t.items()}
-            for t in targets
-        ]
+        targets = move_targets_to_device(targets, device)
 
         loss_dict = model(images, targets)
         loss = sum(loss_dict.values())
@@ -141,13 +120,12 @@ def main():
     train_dataset = BDDDetectionDataset(split="train", image_size=(320, 320))
     val_dataset = BDDDetectionDataset(split="val", image_size=(320, 320))
 
-    # Start small on CPU
-    train_dataset = Subset(train_dataset, list(range(1000)))
-    val_dataset = Subset(val_dataset, list(range(200)))
+    train_dataset = Subset(train_dataset, list(range(1500)))
+    val_dataset = Subset(val_dataset, list(range(300)))
 
     train_loader = DataLoader(
         train_dataset,
-        batch_size=2,
+        batch_size=1,
         shuffle=True,
         num_workers=0,
         collate_fn=collate_fn,
@@ -155,13 +133,13 @@ def main():
 
     val_loader = DataLoader(
         val_dataset,
-        batch_size=2,
+        batch_size=1,
         shuffle=False,
         num_workers=0,
         collate_fn=collate_fn,
     )
 
-    model = get_model(NUM_CLASSES).to(device)
+    model = get_detection_model(NUM_CLASSES).to(device)
 
     optimizer = torch.optim.SGD(
         [p for p in model.parameters() if p.requires_grad],
@@ -170,10 +148,10 @@ def main():
         weight_decay=0.0005,
     )
 
-    epochs = 5
+    epochs = 8
     best_val_loss = float("inf")
-
-    Path("checkpoints").mkdir(exist_ok=True)
+    checkpoints_dir = Path("models/checkpoints")
+    checkpoints_dir.mkdir(parents=True, exist_ok=True)
 
     for epoch in range(epochs):
         train_loss = train_one_epoch(model, train_loader, optimizer, device)
@@ -187,7 +165,7 @@ def main():
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            torch.save(model.state_dict(), "checkpoints/best_det_model.pth")
+            torch.save(model.state_dict(), checkpoints_dir / "best_det_model.pth")
             print("saved best model")
 
 
