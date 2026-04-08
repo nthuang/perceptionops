@@ -1,16 +1,19 @@
 # PerceptionOps
 
 An end-to-end computer vision system for road-scene understanding built on **BDD100K**.
+
 The project includes:
 
 - **Object detection** for road-scene objects
 - **3-class drivable-area segmentation**
 - **Custom PyTorch datasets and training loops**
 - **Evaluation, checkpointing, and visualization**
+- **MLflow experiment tracking**
+- **FiftyOne qualitative inspection**
 - **FastAPI deployment layer**
 - **Dockerized serving setup**
 
-This project is designed as a **production-minded applied ML system**, combining model training, error analysis, qualitative inspection, API serving, and containerized deployment.
+This project is designed as a **production-minded applied ML system**, combining model training, experiment tracking, error analysis, qualitative inspection, API serving, and containerized deployment.
 
 ## Dataset
 
@@ -44,7 +47,9 @@ This project delivers an **end-to-end perception pipeline** with:
 
 - a **CPU-constrained object detection baseline**
 - a **drivable-area segmentation baseline**
+- **tracked training runs and saved artifacts with MLflow**
 - **documented failure cases**, especially for small objects
+- **qualitative dataset and prediction inspection with FiftyOne**
 - a **deployed FastAPI inference service**
 - a **Dockerized API workflow**
 
@@ -152,6 +157,26 @@ Overall, the model reached:
 - **0.4966 mean IoU**
 
 These results suggest that the model learns the main road structure reasonably well, but still struggles with more ambiguous drivable-region boundaries, especially for the **alternative drivable** class. Despite CPU-only training, the segmentation pipeline provides a useful and reproducible baseline for **evaluation**, **qualitative visualization**, and **deployment testing**.
+
+---
+
+# Experiment Tracking and Qualitative Inspection
+
+## MLflow
+
+Training runs for both detection and segmentation are tracked with **MLflow**, including:
+
+- run parameters
+- per-epoch training and validation metrics
+- saved checkpoints
+- logged model artifacts
+- qualitative prediction examples
+
+This makes it easier to compare runs, inspect training behavior, and keep the project reproducible.
+
+## FiftyOne
+
+**FiftyOne** was used for qualitative dataset and prediction inspection, helping analyze label quality, visualize model outputs, and review failure cases such as missed small objects and ambiguous drivable-area boundaries.
 
 ---
 
@@ -272,6 +297,10 @@ perceptionops/
 │   ├── inference.py
 │   ├── config.py
 │   └── modeling.py
+├── scripts/
+│   ├── train_det.py
+│   ├── train_seg.py
+│   └── bdd_dataset.py
 ├── models/
 │   └── checkpoints/
 │       ├── best_det_model.pth
@@ -298,23 +327,24 @@ perceptionops/
 
 - train detection on a larger subset or GPU-backed environment
 - improve small-object detection performance
-- add MLflow experiment logging end-to-end
-- integrate FiftyOne-based dataset and prediction inspection
 - add batch inference endpoints
-- add model versioning and API response schemas
+- add stronger evaluation metrics for detection
 - compare stronger backbones against the current CPU baseline
+- extend deployment beyond single-image local inference
 
 ---
 
 # Summary
 
-PerceptionOps provides a full road-scene perception workflow on BDD100K, from **custom dataset handling** and **CPU-based model training** to **evaluation**, **visualization**, **API serving**, and **Dockerized deployment**.
+PerceptionOps provides a full road-scene perception workflow on BDD100K, from **custom dataset handling** and **CPU-based model training** to **experiment tracking**, **qualitative inspection**, **evaluation**, **visualization**, **API serving**, and **Dockerized deployment**.
 
 The current system demonstrates:
 
 - a working **detection baseline**
 - a stronger **segmentation baseline**
+- **MLflow-tracked experiments**
+- **FiftyOne-based qualitative inspection**
 - clear **failure case analysis**
 - a functioning **FastAPI + Docker deployment layer**
 
-This makes the project a solid end-to-end applied ML portfolio piece with room for future model and infrastructure improvements.
+

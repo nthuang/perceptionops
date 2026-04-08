@@ -19,7 +19,9 @@ det_eval_outputs/
 seg_eval_outputs/
 
 # Experiment tracking
+mlartifacts/
 mlruns/
+mlflow.db
 
 # Tool caches
 .pytest_cache/
@@ -35,3 +37,7 @@ htmlcov/
 .env
 .vscode/
 .DS_Store
+# MLflow local artifacts
+mlartifacts/
+mlruns/
+mlflow.db

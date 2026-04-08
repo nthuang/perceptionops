@@ -14,8 +14,14 @@ det_model_predictions
 det_eval_outputs
 seg_eval_outputs
 mlruns
+mlartifacts
+mlflow.db
 
 .pytest_cache
 .mypy_cache
 .ipynb_checkpoints
 .DS_Store
+# MLflow local artifacts
+mlartifacts/
+mlruns/
+mlflow.db

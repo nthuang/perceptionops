@@ -1,5 +1,8 @@
+# scripts/train_seg.py
 from pathlib import Path
+import os
 
+import mlflow
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -40,8 +43,8 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
     total_loss = 0.0
 
     for images, masks in loader:
-        images = images.to(device)
-        masks = masks.to(device)
+        images = images.to(device, non_blocking=(device.type == "cuda"))
+        masks = masks.to(device, non_blocking=(device.type == "cuda"))
 
         optimizer.zero_grad()
         logits = model(images)
@@ -80,8 +83,8 @@ def validate_one_epoch(model, loader, criterion, device, num_classes=3):
     iou_counts = [0] * num_classes
 
     for images, masks in loader:
-        images = images.to(device)
-        masks = masks.to(device)
+        images = images.to(device, non_blocking=(device.type == "cuda"))
+        masks = masks.to(device, non_blocking=(device.type == "cuda"))
 
         logits = model(images)
         loss = criterion(logits, masks)
@@ -113,19 +116,46 @@ def validate_one_epoch(model, loader, criterion, device, num_classes=3):
     return avg_loss, pixel_acc, class_ious, mean_iou
 
 
+def load_best_model(checkpoint_path, num_classes=3):
+    best_model = SimpleUNet(num_classes=num_classes)
+    state_dict = torch.load(checkpoint_path, map_location="cpu")
+    best_model.load_state_dict(state_dict)
+    best_model.eval()
+    return best_model
+
+
 def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("device:", device)
 
-    train_dataset = BDDDrivableDataset(split="train", image_size=(256, 512))
-    val_dataset = BDDDrivableDataset(split="val", image_size=(256, 512))
+    tracking_uri = os.getenv("MLFLOW_TRACKING_URI")
+    if tracking_uri:
+        mlflow.set_tracking_uri(tracking_uri)
 
-    train_dataset = Subset(train_dataset, list(range(3000)))
-    val_dataset = Subset(val_dataset, list(range(500)))
+    experiment_name = os.getenv("MLFLOW_EXPERIMENT_NAME", "bdd-drivable-segmentation")
+    run_name = os.getenv("MLFLOW_RUN_NAME", "simple-unet-baseline")
+
+    image_size = (256, 512)
+    batch_size = 2
+    learning_rate = 1e-3
+    epochs = 10
+    num_classes = 3
+    train_subset_size = 3000
+    val_subset_size = 500
+    class_weights_values = [1.0, 4.0, 10.0]
+
+    train_dataset = BDDDrivableDataset(split="train", image_size=image_size)
+    val_dataset = BDDDrivableDataset(split="val", image_size=image_size)
+
+    train_indices = list(range(min(train_subset_size, len(train_dataset))))
+    val_indices = list(range(min(val_subset_size, len(val_dataset))))
+
+    train_dataset = Subset(train_dataset, train_indices)
+    val_dataset = Subset(val_dataset, val_indices)
 
     train_loader = DataLoader(
         train_dataset,
-        batch_size=2,
+        batch_size=batch_size,
         shuffle=True,
         num_workers=0,
         pin_memory=(device.type == "cuda"),
@@ -133,43 +163,106 @@ def main():
 
     val_loader = DataLoader(
         val_dataset,
-        batch_size=2,
+        batch_size=batch_size,
         shuffle=False,
         num_workers=0,
         pin_memory=(device.type == "cuda"),
     )
 
-    model = SimpleUNet(num_classes=3).to(device)
-    class_weights = torch.tensor([1.0, 4.0, 10.0], device=device)
+    model = SimpleUNet(num_classes=num_classes).to(device)
+    class_weights = torch.tensor(class_weights_values, device=device)
     criterion = nn.CrossEntropyLoss(weight=class_weights)
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
-    epochs = 10
     best_mean_iou = -1.0
+    best_epoch = -1
+
     checkpoints_dir = Path("models/checkpoints")
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
+    best_checkpoint_path = checkpoints_dir / "best_seg_model.pth"
 
-    for epoch in range(epochs):
-        train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
-        val_loss, val_acc, class_ious, mean_iou = validate_one_epoch(
-            model, val_loader, criterion, device, num_classes=3
+    mlflow.set_experiment(experiment_name)
+
+    with mlflow.start_run(run_name=run_name):
+        mlflow.set_tags(
+            {
+                "task": "segmentation",
+                "dataset": "BDD100K",
+                "model": "SimpleUNet",
+                "script": "scripts/train_seg.py",
+            }
         )
 
-        print(
-            f"epoch {epoch + 1}/{epochs} | "
-            f"train_loss: {train_loss:.4f} | "
-            f"val_loss: {val_loss:.4f} | "
-            f"val_pixel_acc: {val_acc:.4f} | "
-            f"iou_bg: {class_ious[0]:.4f} | "
-            f"iou_direct: {class_ious[1]:.4f} | "
-            f"iou_alt: {class_ious[2]:.4f} | "
-            f"mean_iou: {mean_iou:.4f}"
+        mlflow.log_params(
+            {
+                "image_height": image_size[0],
+                "image_width": image_size[1],
+                "batch_size": batch_size,
+                "learning_rate": learning_rate,
+                "epochs": epochs,
+                "num_classes": num_classes,
+                "optimizer": "Adam",
+                "loss": "CrossEntropyLoss",
+                "class_weights": ",".join(map(str, class_weights_values)),
+                "train_subset_size": len(train_dataset),
+                "val_subset_size": len(val_dataset),
+                "device": device.type,
+            }
         )
 
-        if mean_iou > best_mean_iou:
-            best_mean_iou = mean_iou
-            torch.save(model.state_dict(), checkpoints_dir / "best_seg_model.pth")
-            print("saved best model")
+        for epoch in range(epochs):
+            train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
+            val_loss, val_acc, class_ious, mean_iou = validate_one_epoch(
+                model, val_loader, criterion, device, num_classes=num_classes
+            )
+
+            step = epoch + 1
+            mlflow.log_metrics(
+                {
+                    "train_loss": train_loss,
+                    "val_loss": val_loss,
+                    "val_pixel_acc": val_acc,
+                    "iou_bg": class_ious[0],
+                    "iou_direct": class_ious[1],
+                    "iou_alt": class_ious[2],
+                    "mean_iou": mean_iou,
+                },
+                step=step,
+            )
+
+            print(
+                f"epoch {step}/{epochs} | "
+                f"train_loss: {train_loss:.4f} | "
+                f"val_loss: {val_loss:.4f} | "
+                f"val_pixel_acc: {val_acc:.4f} | "
+                f"iou_bg: {class_ious[0]:.4f} | "
+                f"iou_direct: {class_ious[1]:.4f} | "
+                f"iou_alt: {class_ious[2]:.4f} | "
+                f"mean_iou: {mean_iou:.4f}"
+            )
+
+            if mean_iou > best_mean_iou:
+                best_mean_iou = mean_iou
+                best_epoch = step
+                torch.save(model.state_dict(), best_checkpoint_path)
+                mlflow.log_metric("best_mean_iou_so_far", best_mean_iou, step=step)
+                print("saved best model")
+
+        mlflow.log_metric("best_mean_iou", best_mean_iou)
+        mlflow.log_metric("best_epoch", best_epoch)
+
+        if best_checkpoint_path.exists():
+            mlflow.log_artifact(str(best_checkpoint_path), artifact_path="checkpoints")
+            best_model = load_best_model(best_checkpoint_path, num_classes=num_classes)
+            mlflow.pytorch.log_model(
+                best_model,
+                name="best_model",
+                params={
+                    "num_classes": num_classes,
+                    "image_height": image_size[0],
+                    "image_width": image_size[1],
+                },
+            )
 
 
 if __name__ == "__main__":
